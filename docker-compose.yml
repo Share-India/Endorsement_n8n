@@ -1,0 +1,17 @@
+services:
+  app:
+    build: .
+    container_name: endorsement-app
+    restart: unless-stopped
+    init: true
+    env_file: .env
+    environment: { PORT: "8080" }
+    # Only this server can reach the port. People use the https address of your web server.
+    ports: ["127.0.0.1:8090:8080"]
+    volumes: ["data:/data"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+volumes:
+  data:
+    name: endorsement-data
