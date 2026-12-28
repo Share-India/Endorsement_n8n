@@ -79,7 +79,7 @@ api.post('/password', login, async (q, s) => { limit('pw:' + q.user.id, 6, 15); 
 // Cases
 const caseOf = (q, id) => { const c = K.allCases().get(id), ok = K.visibleIds(q.user); if (!c || (ok && !ok.has(id))) throw new Bad('Case not found.', 404); return c; };
 api.get('/cases', login, (q, s) => s.json(K.listFor(q.user)));
-api.get('/activity', login, (q, s) => s.json({ items: K.recent(q.user), pending: q.user.role === 'admin' ? get("SELECT count(*) n FROM users WHERE status='pending'").n : 0, n8n: q.user.role === 'admin' && n8n.ok === false ? n8n.error : '' }));
+api.get('/activity', login, (q, s) => s.json({ items: K.recent(q.user), pending: q.user.role === 'admin' ? get("SELECT count(*) n FROM users WHERE status='pending'").n : 0, failed: q.user.role === 'admin' ? get('SELECT count(*) n FROM queue WHERE tries>=6').n : 0, n8n: q.user.role === 'admin' && n8n.ok === false ? n8n.error : '' }));
 api.post('/cases', login, (q, s) => { const b = q.body, opt = (k, n) => typeof b[k] === 'string' ? b[k].trim().slice(0, n) : '';
   const d = { client: str(b.client, 'the client name', 120), subject: str(b.subject, 'a subject', 250), type: opt('type', 40), insurer: opt('insurer', 80), policy: opt('policy', 60).toUpperCase(), email: b.email ? mailAddr(b.email) : '', note: opt('note', 200) };
   if (d.type && !['Addition', 'Deletion', 'Addition + Deletion', 'Correction'].includes(d.type)) throw new Bad('Choose a type from the list.');
@@ -92,6 +92,7 @@ api.patch('/cases/:id', login, (q, s) => {
   for (const k in names) if (typeof q.body[k] === 'string') { const v = q.body[k].trim().slice(0, 120); if (v !== c[k]) { K.fix(c.id, k, v); K.note(c.id, q.user.name, 'change', `Changed ${names[k]} from "${c[k] || 'blank'}" to "${v || 'blank'}"`); } }
   s.json({}); });
 api.post('/cases/:id/notes', login, (q, s) => { K.note(caseOf(q, q.params.id).id, q.user.name, 'note', str(q.body.text, 'a note', 2000)); s.json({}); });
+api.post('/cases/:id/checked', login, (q, s) => { const c = caseOf(q, q.params.id); if (c.check) K.note(c.id, q.user.name, 'checked', `Checked: ${c.check}`); s.json({}); });
 api.post('/cases/:id/merge', login, (q, s) => { const a = caseOf(q, q.params.id), b = caseOf(q, str(q.body.into, 'the case ID').toUpperCase()); if (a.id === b.id) throw new Bad('Choose a different case.'); K.merge(a.id, b.id, q.user.name); log(q.user.name, 'Merged case', `${a.id} into ${b.id}`); s.json({ id: b.id }); });
 api.post('/cases/:id/split', login, (q, s) => { const c = caseOf(q, q.params.id), m = c.items.filter(i => i.m); if (m.length < 2 || !m.some(i => i.m.message_id === q.body.mail)) throw new Bad('This mail cannot be moved.'); const id = K.split(q.body.mail, q.user.name); log(q.user.name, 'Moved mail to new case', `${c.id} to ${id}`); s.json({ id }); });
 

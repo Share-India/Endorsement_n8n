@@ -62,5 +62,9 @@ cp endorsement-app/.env ~/endorsement-env-backup
 unzip -o endorsement-app.zip
 cd endorsement-app && sudo docker compose up -d --build
 ```
+If the file in `n8n/` changed, also import it again as a new workflow, select both credentials as in step 2, unpublish the old workflow and publish the new one. Mails wait in the app meanwhile.
+
+The workflow does not store its runs, because they contain mail text. To look into a problem, set **Save failed production executions** to **Save** in the workflow settings for a short time, then turn it off again.
+
 The zip never contains a `.env` file, so yours stays in place. Refresh the browser with Ctrl+Shift+R afterwards.
 
