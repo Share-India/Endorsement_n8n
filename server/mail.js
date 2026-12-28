@@ -104,21 +104,29 @@ export async function checkBox(id) {
 }
 export const n8n = { ok: null, error: '', at: 0 };
 let working = false;
+const failed = (q, why) => run('UPDATE queue SET tries=tries+1,next_try=?,error=? WHERE message_id=?', Date.now() + 6e4 * 2 ** q.tries, why, q.message_id);
 export async function processQueue() {
   if (working) return; working = true;
+  let slow = []; // mails n8n did not answer in time
   try {
     for (;;) {
       const q = get('SELECT * FROM queue WHERE next_try<=? AND tries<6 ORDER BY mail_date LIMIT 1', Date.now()); if (!q) break;
-      const p = JSON.parse(open(q.payload, 'queue:' + q.message_id)); let r;
-      try { r = await fetch(cfg.n8nUrl, { method: 'POST', headers: { 'content-type': 'application/json', 'x-endorsement-token': cfg.n8nToken }, signal: AbortSignal.timeout(90000),
-        body: JSON.stringify({ mail: p, context: contextFor(p), our_domains: cfg.domains, our_addresses: all('SELECT email FROM mailboxes').map(x => x.email) }) }); }
-      catch { Object.assign(n8n, { ok: false, at: Date.now(), error: 'n8n did not answer. New mails are waiting and will be read when it is back.' }); break; }
-      if ([401, 403, 404, 502, 503].includes(r.status)) { Object.assign(n8n, { ok: false, at: Date.now(), error: r.status === 404 ? 'The n8n workflow was not found. Check that it is published and that N8N_URL is right.' : r.status < 500 ? 'n8n refused the token. Check the Header Auth credential.' : 'n8n is not available right now.' }); break; }
-      const a = r.ok ? await r.json().catch(() => null) : null;
-      if (a?.related === false) tx(() => { run('DELETE FROM queue WHERE message_id=?', q.message_id); run('DELETE FROM seen WHERE message_id=?', q.message_id); }); // nothing is kept about other mails
-      else if (a?.related === true && a.result?.message_id === q.message_id) tx(() => { saveMail(a.result); run('DELETE FROM queue WHERE message_id=?', q.message_id); });
-      else { run('UPDATE queue SET tries=tries+1,next_try=?,error=? WHERE message_id=?', Date.now() + 6e4 * 2 ** q.tries, `n8n answered with an error (${r.status})`, q.message_id); continue; }
-      Object.assign(n8n, { ok: true, error: '', at: Date.now() });
+      try {
+        const p = JSON.parse(open(q.payload, 'queue:' + q.message_id)); let r;
+        try { r = await fetch(cfg.n8nUrl, { method: 'POST', headers: { 'content-type': 'application/json', 'x-endorsement-token': cfg.n8nToken }, signal: AbortSignal.timeout(cfg.n8nTimeoutMs),
+          body: JSON.stringify({ mail: p, context: contextFor(p), our_domains: cfg.domains, our_addresses: all('SELECT email FROM mailboxes').map(x => x.email) }) }); }
+        catch (e) { if (e.name === 'TimeoutError') r = { status: 504 }; else { Object.assign(n8n, { ok: false, at: Date.now(), error: 'n8n did not answer. New mails are waiting and will be read when it is back.' }); break; } }
+        if (r.status === 504) { // step over this mail, so the ones behind it are read. Two in a row: n8n itself is slow, so stop for now
+          slow.push(q); run('UPDATE queue SET next_try=? WHERE message_id=?', Date.now() + 3e5, q.message_id);
+          Object.assign(n8n, { ok: false, at: Date.now(), error: 'n8n did not answer in time. The mails are waiting and will be tried again.' }); if (slow.length > 1) break; continue; }
+        if ([401, 403, 404, 502, 503].includes(r.status)) { Object.assign(n8n, { ok: false, at: Date.now(), error: r.status === 404 ? 'The n8n workflow was not found. Check that it is published and that N8N_URL is right.' : r.status < 500 ? 'n8n refused the token. Check the Header Auth credential.' : 'n8n is not available right now.' }); break; }
+        const a = r.ok ? await r.json().catch(() => null) : null;
+        if (a?.related === false) tx(() => { run('DELETE FROM queue WHERE message_id=?', q.message_id); run('DELETE FROM seen WHERE message_id=?', q.message_id); }); // nothing is kept about other mails
+        else if (a?.related === true && a.result?.message_id === q.message_id) tx(() => { saveMail(a.result); run('DELETE FROM queue WHERE message_id=?', q.message_id); });
+        else { failed(q, `n8n answered with an error (${r.status})`); continue; }
+        slow.forEach(x => failed(x, 'n8n did not answer in time')); slow = []; // n8n works, so the fault is in those mails
+        Object.assign(n8n, { ok: true, error: '', at: Date.now() });
+      } catch (e) { console.error('Queue:', e.message); failed(q, 'This mail could not be saved'); }
     }
   } catch (e) { console.error('Queue:', e.message); } finally { working = false; }
 }

@@ -22,14 +22,14 @@ export function allCases() {
     const mails = c.items.filter(i => i.m); if (!mails.length) { map.delete(id); continue; }
     c.start = mails[0].t; c.last = mails.at(-1).t; c.subject = mails[0].m.subject;
     for (const { t, m, n } of c.items) {
-      if (n) { if (n.kind === 'stage') { c.stage = n.value; c.check = ''; if (n.value === 'done') c.done ||= t; if (n.value === 'closed') { c.closed = t; c.done ||= t; } } continue; }
+      if (n) { if (n.kind === 'stage') { c.stage = n.value; c.check = ''; if (n.value === 'done') c.done ||= t; if (n.value === 'closed') { c.closed = t; c.done ||= t; } } if (n.kind === 'checked') c.check = ''; continue; }
       c.keys.add(m.subj_key);
       if (m.event === 'client_mail') c.hasClient = true;
       if (!c.ck && m.client_email) { c.ck = clientKey(m.client_email); c.email = m.client_email; c.client = PUBLIC.test(domain(m.client_email)) ? (m.client_name || m.client_email) : c.ck; }
       c.insurer ||= m.insurer || ''; c.policy ||= m.policy_no || ''; c.type ||= m.request_type || '';
       const READ = 'Read the insurer reply';
       switch (m.event) {
-        case 'client_mail': if (c.stage === 'waiting' || c.stage === 'query') c.stage = 'answered'; break;
+        case 'client_mail': if (c.stage === 'waiting' || c.stage === 'query') c.stage = 'answered'; else if (!isOpen(c)) c.check = 'Client wrote again after completion'; break;
         case 'to_insurer': c.sent ||= t; if (isOpen(c)) { c.stage = 'insurer'; if (c.check === READ) c.check = ''; } break;
         case 'insurer_query': c.query ||= t; if (isOpen(c)) c.stage = 'query'; else c.check = 'Insurer wrote again after completion'; break;
         case 'insurer_done': c.done ||= t; if (c.stage !== 'closed') c.stage = 'done'; if (c.check === READ) c.check = ''; break;
@@ -37,7 +37,7 @@ export function allCases() {
         case 'to_client': if (c.stage === 'done') { c.stage = 'closed'; c.closed = t; } else if (c.stage === 'query') c.stage = 'waiting'; break;
       }
     }
-    if (!c.hasClient && !c.check && !c.items.some(i => i.n?.kind === 'stage')) c.check = 'No client request found';
+    if (!c.hasClient && !c.check && !c.items.some(i => ['stage', 'checked'].includes(i.n?.kind))) c.check = 'No client request found';
     for (const k of ['type', 'policy', 'client', 'insurer']) if (c.fix[k] !== null) c[k] = c.fix[k];
   }
   return (cached = map);
